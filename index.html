@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Oche: Camera Darts 501</title>
+<meta name="claude:search" content="A two-player 501 darts scoring app for phones. It uses the camera to spot darts on a real board, counts scores down, suggests checkouts, and keeps leg wins between games. It looks like a dark pub scoreboard with red and green accents.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0e1512;--felt:#16241c;--line:#2a3d32;--red:#e63946;--green:#2fbf71;--cream:#f2ead3;--dim:#93a398;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--cream);overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+body{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-size:17px;overflow:hidden}
+#app{height:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;gap:6px;padding:8px}
+#pl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:var(--felt);border:2px solid var(--line);border-radius:10px;padding:6px 10px;text-align:center;position:relative}
+.card.on{border-color:var(--green);box-shadow:0 0 0 2px rgba(47,191,113,.25)}
+.card input{width:100%;background:none;border:0;color:var(--dim);font:inherit;text-align:center;font-size:18px;text-transform:uppercase;letter-spacing:1px}
+.card.on input{color:var(--cream)}
+.rem{font-size:64px;font-weight:700;line-height:.95;font-variant-numeric:tabular-nums}
+.legs{color:var(--dim);font-size:15px}
+.co{min-height:20px;color:#ffd166;font-size:17px;font-weight:700}
+#opt{display:flex;justify-content:space-between;align-items:center;color:var(--dim);font-size:15px}
+#stage{position:relative;background:#000;border-radius:10px;overflow:hidden;min-height:140px;border:2px solid var(--line)}
+#v,#ov{position:absolute;inset:0;width:100%;height:100%}
+#v{object-fit:contain}
+#msg{position:absolute;left:0;right:0;bottom:0;padding:10px;background:rgba(14,21,18,.88);text-align:center;font-size:18px;display:flex;flex-direction:column;gap:8px;align-items:center}
+#msg:empty{display:none}
+#toast{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:var(--red);color:#fff;padding:4px 18px;border-radius:20px;font-size:26px;font-weight:700;display:none;letter-spacing:2px}
+#turn{display:flex;gap:6px;justify-content:center}
+.chip{flex:1;max-width:110px;text-align:center;background:var(--felt);border:2px solid var(--line);border-radius:8px;padding:4px;font-size:24px;font-weight:700;min-height:40px}
+#ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+button{font:inherit;font-weight:700;font-size:17px;background:var(--felt);color:var(--cream);border:2px solid var(--line);border-radius:8px;padding:11px 4px;touch-action:manipulation}
+button.big{grid-column:span 2;background:var(--green);border-color:var(--green);color:#06140c;font-size:20px}
+button.big.pulse{animation:p 1s infinite}
+button.red{background:var(--red);border-color:var(--red);color:#fff}
+button:focus-visible{outline:3px solid #ffd166;outline-offset:2px}
+@keyframes p{50%{box-shadow:0 0 0 6px rgba(47,191,113,.35)}}
+@media(prefers-reduced-motion:reduce){button.big.pulse{animation:none}}
+</style></head><body>
+<div id="app">
+ <div id="pl"></div>
+ <div id="opt"><label><input type="checkbox" id="dbl" checked> Double out</label><label>Sensitivity <input type="range" id="sens" min="15" max="60" value="43" style="width:90px;vertical-align:middle"></label><span id="info"></span></div>
+ <div id="stage"><video id="v" playsinline muted autoplay></video><canvas id="ov"></canvas><div id="toast"></div><div id="msg"></div></div>
+ <div id="turn"></div>
+ <div id="ctl">
+  <button id="bCal">Calibrate</button><button id="bMode">Mode: Auto</button><button id="bMiss">Miss</button><button id="bUndo">Undo</button>
+  <button class="big" id="bNext">Next player</button><button id="bNew">New game</button><button id="bReset">Reset match</button>
+ </div>
+</div>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),ov=$('ov'),ctx=ov.getContext('2d');
+const ORD=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5],RR=[.0374,.0935,.582,.629,.953,1];
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let cam=false,mode='auto',cal=0,C={x:0,y:0,R:1,rot:0,ok:false};
+let G={start:501,dbl:true,p:[{n:'Player 1',rem:501,legs:0},{n:'Player 2',rem:501,legs:0}],cur:0,starter:0,turn:[],ts:501,bust:false,over:false};
+try{const s=JSON.parse(localStorage.getItem('oche')||'null');if(s){G.p[0].n=s.n0||G.p[0].n;G.p[1].n=s.n1||G.p[1].n;G.p[0].legs=s.l0|0;G.p[1].legs=s.l1|0;G.starter=s.st|0;G.dbl=s.dbl!==false;G.cur=G.starter}}catch(e){}
+$('dbl').checked=G.dbl;
+function save(){try{localStorage.setItem('oche',JSON.stringify({n0:G.p[0].n,n1:G.p[1].n,l0:G.p[0].legs,l1:G.p[1].legs,st:G.starter,dbl:G.dbl}))}catch(e){}}
+/* ---------- throws & checkout ---------- */
+const DC={20:0,16:.3,8:.5,10:.7,12:.8,18:1,4:1,6:1.2,14:1.2,2:1.3},TH=[];
+for(let n=1;n<=20;n++){TH.push({l:''+n,v:n,d:false,c:n===20?1.2:1.5});TH.push({l:'D'+n,v:2*n,d:true,c:DC[n]??1.5});TH.push({l:'T'+n,v:3*n,d:false,c:n===20?.5:n===19?.8:n===18?1:n>=15?1.3:2.5})}
+TH.push({l:'25',v:25,d:false,c:2},{l:'Bull',v:50,d:true,c:1.8});
+function checkout(rem,k){if(rem>170||rem<2||k<1)return null;const fin=TH.filter(x=>!G.dbl||x.d);let best=null;
+ for(let n=1;n<=k&&!best;n++){const rec=(left,seq,cost,dl)=>{if(dl===1){for(const f of fin)if(f.v===left){const c=cost+f.c;if(!best||c<best.c)best={c,s:[...seq,f.l]}}return}
+  for(const x of TH){const nl=left-x.v;if(nl<(G.dbl?2:1))continue;rec(nl,[...seq,x.l],cost+x.c+(x.d?1:0),dl-1)}};rec(rem,[],0,n)}
+ return best&&best.s.join(' · ')}
+function scoreAt(x,y){const dx=x-C.x,dy=y-C.y,r=Math.hypot(dx,dy)/C.R;
+ if(r>1.02)return{l:'Miss',v:0,dbl:false};if(r<=RR[0])return{l:'Bull',v:50,dbl:true};if(r<=RR[1])return{l:'25',v:25,dbl:false};
+ const a=((Math.atan2(dx,-dy)-C.rot)*180/Math.PI+360+9)%360,n=ORD[Math.floor(a/18)%20];
+ if(r>=RR[2]&&r<=RR[3])return{l:'T'+n,v:3*n,dbl:false};if(r>=RR[4])return{l:'D'+n,v:2*n,dbl:true};return{l:''+n,v:n,dbl:false}}
+/* ---------- game ---------- */
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>e.style.display='none',1600)}
+function addDart(p){if(G.over||G.bust||G.turn.length>=3)return;const pl=G.p[G.cur],s=scoreAt(p.x,p.y),before=pl.rem,nr=before-s.v;
+ G.turn.push({...s,x:p.x,y:p.y,before});
+ if(nr<0||(G.dbl&&(nr===1||(nr===0&&!s.dbl)))||(!G.dbl&&nr===1&&false)){G.bust=true;pl.rem=G.ts;toast('BUST')}
+ else{pl.rem=nr;if(nr===0){G.over=true;pl.legs++;save();toast(esc(pl.n)+' wins')}else toast(s.l)}
+ try{navigator.vibrate&&navigator.vibrate(30)}catch(e){}render();drawOv()}
+function undo(){const d=G.turn.pop();if(!d)return;if(G.over){G.over=false;G.p[G.cur].legs--;save()}G.bust=false;G.p[G.cur].rem=d.before;render();drawOv()}
+function next(){if(G.over)return;G.cur=1-G.cur;G.turn=[];G.bust=false;G.ts=G.p[G.cur].rem;A.rebase=true;A.stable=0;render();drawOv()}
+function newGame(){G.p.forEach(p=>p.rem=G.start);G.starter=1-G.starter;G.cur=G.starter;G.turn=[];G.bust=false;G.over=false;G.ts=G.start;A.rebase=true;A.stable=0;save();render();drawOv()}
+function render(){
+ $('pl').innerHTML=G.p.map((p,i)=>{let co='';if(i===G.cur&&!G.over&&!G.bust){const k=checkout(p.rem,3-G.turn.length);if(k)co='Out: '+k}
+  return '<div class="card'+(i===G.cur?' on':'')+'"><input value="'+esc(p.n)+'" data-i="'+i+'" maxlength="14" aria-label="Player '+(i+1)+' name"><div class="rem">'+p.rem+'</div><div class="legs">Legs won: '+p.legs+'</div><div class="co">'+co+'</div></div>'}).join('');
+ $('turn').innerHTML=[0,1,2].map(i=>'<div class="chip">'+(G.turn[i]?G.turn[i].l:'–')+'</div>').join('');
+ $('bNext').classList.toggle('pulse',!G.over&&(G.turn.length>=3||G.bust));
+ $('bNew').classList.toggle('red',G.over);
+ $('info').textContent=G.over?'Leg over: tap New game':G.bust?'Bust: score restored':'Throwing: '+esc(G.p[G.cur].n)}
+$('pl').addEventListener('change',e=>{if(e.target.dataset.i!=null){G.p[+e.target.dataset.i].n=e.target.value||'Player '+(+e.target.dataset.i+1);save()}});
+$('dbl').onchange=e=>{G.dbl=e.target.checked;save();render()};
+/* ---------- geometry & overlay ---------- */
+function dims(){const vw=cam?v.videoWidth||1280:1000,vh=cam?v.videoHeight||720:1000,w=ov.clientWidth,h=ov.clientHeight,sc=Math.min(w/vw,h/vh);return{vw,vh,sc,ox:(w-vw*sc)/2,oy:(h-vh*sc)/2}}
+function toVid(e){const r=ov.getBoundingClientRect(),d=dims();return{x:(e.clientX-r.left-d.ox)/d.sc,y:(e.clientY-r.top-d.oy)/d.sc}}
+function drawOv(){const dpr=devicePixelRatio||1,w=ov.clientWidth,h=ov.clientHeight;if(ov.width!==w*dpr||ov.height!==h*dpr){ov.width=w*dpr;ov.height=h*dpr}
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);if(!C.ok)return;const d=dims();ctx.setTransform(dpr*d.sc,0,0,dpr*d.sc,dpr*d.ox,dpr*d.oy);
+ const ang=i=>-Math.PI/2+C.rot+i*Math.PI/10;
+ if(!cam){ctx.fillStyle='#0b0b0b';ctx.beginPath();ctx.arc(C.x,C.y,C.R*1.12,0,7);ctx.fill();
+  for(let i=0;i<20;i++){const a0=ang(i)-Math.PI/20,a1=ang(i)+Math.PI/20,ev=i%2===0;
+   [[RR[1],RR[2],ev?'#151515':'#efe3c0'],[RR[2],RR[3],ev?'#c8232c':'#1f9b57'],[RR[3],RR[4],ev?'#151515':'#efe3c0'],[RR[4],RR[5],ev?'#c8232c':'#1f9b57']].forEach(([r0,r1,c])=>{ctx.fillStyle=c;ctx.beginPath();ctx.arc(C.x,C.y,C.R*r1,a0,a1);ctx.arc(C.x,C.y,C.R*r0,a1,a0,true);ctx.fill()});
+   ctx.fillStyle='#efe3c0';ctx.font='bold '+C.R*.09+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(ORD[i],C.x+Math.cos(ang(i))*C.R*1.06,C.y+Math.sin(ang(i))*C.R*1.06)}
+  ctx.fillStyle='#1f9b57';ctx.beginPath();ctx.arc(C.x,C.y,C.R*RR[1],0,7);ctx.fill();ctx.fillStyle='#c8232c';ctx.beginPath();ctx.arc(C.x,C.y,C.R*RR[0],0,7);ctx.fill()}
+ else{ctx.strokeStyle='rgba(60,255,140,.75)';ctx.lineWidth=1.6/d.sc;RR.forEach(f=>{ctx.beginPath();ctx.arc(C.x,C.y,C.R*f,0,7);ctx.stroke()});
+  for(let i=0;i<20;i++){const a=ang(i)-Math.PI/20;ctx.beginPath();ctx.moveTo(C.x+Math.cos(a)*C.R*RR[1],C.y+Math.sin(a)*C.R*RR[1]);ctx.lineTo(C.x+Math.cos(a)*C.R,C.y+Math.sin(a)*C.R);ctx.stroke()}}
+ if(A.dbg){ctx.fillStyle='rgba(255,60,60,.8)';A.dbg.forEach(q=>ctx.fillRect(q.x,q.y,3/d.sc,3/d.sc))}G.turn.forEach(t=>{ctx.fillStyle='#ffd166';ctx.strokeStyle='#000';ctx.lineWidth=2/d.sc;ctx.beginPath();ctx.arc(t.x,t.y,7/d.sc,0,7);ctx.fill();ctx.stroke()})}
+addEventListener('resize',drawOv);
+ov.addEventListener('pointerdown',e=>{const p=toVid(e);
+ if(cal===1){C.x=p.x;C.y=p.y;cal=2;$('msg').innerHTML='Now tap the outer edge of the double ring, in the middle of the 20 wedge';return}
+ if(cal===2){C.R=Math.max(20,Math.hypot(p.x-C.x,p.y-C.y));C.rot=Math.atan2(p.x-C.x,-(p.y-C.y));C.ok=true;cal=0;$('msg').innerHTML='';A.rebase=true;A.stable=0;drawOv();toast('Calibrated');return}
+ if(!C.ok)return;if(mode==='tap')addDart(p);else if(G.turn.length){undo();addDart(p)}});
+/* ---------- camera ---------- */
+const SENS=()=>75-(+$('sens').value);
+const A={w:240,h:0,c:document.createElement('canvas'),prev:null,ref:null,stable:0,rebase:true};
+async function startCam(){try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});v.srcObject=s;await v.play();cam=true;C.ok=false;$('msg').innerHTML='';beginCal()}
+ catch(e){camFail(e)}}
+function camFail(e){const pp=document.permissionsPolicy||document.featurePolicy,pol=pp&&pp.allowsFeature?pp.allowsFeature('camera'):null;cam=false;C.ok=false;$('msg').innerHTML='<div>Camera blocked ('+(e.name||'error')+'). '+(pol===false?'The host page does not allow camera use, so Chrome never shows a permission prompt here.':'Tap the padlock in Chrome, open Permissions, allow Camera, then Try again.')+'</div><div style="display:flex;gap:8px"><button id="sc" style="padding:10px 18px">Try again</button><button id="sb" style="padding:10px 18px;opacity:.6">On-screen board</button></div>';$('sc').onclick=startCam;$('sb').onclick=()=>noCam('')}
+function noCam(t){cam=false;C={x:500,y:500,R:380,rot:0,ok:true};mode='tap';$('bMode').textContent='Mode: Tap';cal=0;$('msg').innerHTML='';if(t)toast('Tap board mode');drawOv();if(t)$('info').textContent=t}
+function beginCal(){if(!cam){toast('No camera');return}cal=1;C.ok=false;drawOv();$('msg').innerHTML='Fix the phone straight in front of the board. Tap the bullseye'}
+function showStart(){$('msg').innerHTML='<div>Aim the back camera straight at the board, steady and well lit.'+(self!==top?' Open this link directly in Chrome for camera access.':'')+'</div><div style="display:flex;gap:8px"><button class="big" style="grid-column:auto;padding:10px 18px" id="sc">Start camera</button><button id="sb" style="padding:10px 18px;opacity:.6">On-screen board</button></div>';$('sc').onclick=startCam;$('sb').onclick=()=>noCam('')}
+function grab(){const vw=v.videoWidth,vh=v.videoHeight;if(!vw)return null;A.h=Math.round(A.w*vh/vw);A.c.width=A.w;A.c.height=A.h;const g=A.c.getContext('2d',{willReadFrequently:true});g.drawImage(v,0,0,A.w,A.h);const d=g.getImageData(0,0,A.w,A.h).data,o=new Uint8Array(A.w*A.h);for(let i=0,j=0;i<d.length;i+=4,j++)o[j]=d[i]*.3+d[i+1]*.59+d[i+2]*.11;return o}
+function scan(){if(!cam||!C.ok||mode!=='auto'||G.over||cal)return;const cur=grab();if(!cur)return;
+ if(!A.prev||A.prev.length!==cur.length){A.prev=cur;A.ref=cur;return}
+ const s=A.w/v.videoWidth,bx=C.x*s,by=C.y*s,R=C.R*s*1.02,W=A.w,H=A.h,y0=Math.max(0,by-R|0),y1=Math.min(H-1,by+R|0),x0=Math.max(0,bx-R|0),x1=Math.min(W-1,bx+R|0);
+ let mv=0,tot=0,sh=0;
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){if((x-bx)**2+(y-by)**2>R*R)continue;const i=y*W+x;tot++;if(Math.abs(cur[i]-A.prev[i])>25)mv++;sh+=cur[i]-A.ref[i]}
+ A.prev=cur;if(!tot)return;sh/=tot;if(mv/tot>.004){A.stable=0;return}
+ A.stable++;if(A.stable!==5)return;
+ if(A.rebase){A.ref=cur;A.rebase=false;return}
+ if(G.turn.length>=3||G.bust)return;
+ const m=new Uint8Array(cur.length);let cnt=0;
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){if((x-bx)**2+(y-by)**2>R*R)continue;const i=y*W+x;if(Math.abs(cur[i]-A.ref[i]-sh)>SENS()){m[i]=1;cnt++}}
+ if(cnt<20)return;if(cnt>tot*.12){A.ref=cur;return}
+ let best=null;for(let i=0;i<m.length;i++){if(m[i]!==1)continue;const st=[i],pts=[];m[i]=2;while(st.length){const k=st.pop();pts.push(k);const kx=k%W;for(const n of[k-1,k+1,k-W,k+W,k-W-1,k-W+1,k+W-1,k+W+1]){if(n<0||n>=m.length||m[n]!==1)continue;if(Math.abs(n%W-kx)>1)continue;m[n]=2;st.push(n)}}if(!best||pts.length>best.length)best=pts}
+ if(!best||best.length<20)return;
+ let top=1e9;for(const k of best)top=Math.min(top,k/W|0);let sx=0,sn=0;for(const k of best)if((k/W|0)<=top+2){sx+=k%W;sn++}
+ A.ref=cur;A.dbg=best.filter((_,i)=>i%2===0).slice(0,500).map(k=>({x:(k%W)/s,y:(k/W|0)/s}));addDart({x:(sx/sn)/s,y:top/s});setTimeout(()=>{A.dbg=null;drawOv()},2500)}
+setInterval(scan,120);
+/* ---------- buttons ---------- */
+$('bCal').onclick=beginCal;
+$('bMode').onclick=()=>{mode=mode==='auto'?'tap':'auto';$('bMode').textContent='Mode: '+(mode==='auto'?'Auto':'Tap');if(mode==='auto'&&!cam)toast('Needs camera');A.rebase=true;A.stable=0};
+$('bMiss').onclick=()=>addDart({x:C.x+C.R*5,y:C.y});
+$('bUndo').onclick=undo;$('bNext').onclick=next;$('bNew').onclick=newGame;
+$('bReset').onclick=()=>{if($('bReset').dataset.s){G.p.forEach(p=>p.legs=0);G.starter=1;$('bReset').textContent='Reset match';delete $('bReset').dataset.s;newGame()}else{$('bReset').dataset.s=1;$('bReset').textContent='Tap to confirm';setTimeout(()=>{$('bReset').textContent='Reset match';delete $('bReset').dataset.s},2500)}};
+render();showStart();drawOv();
+</script></body></html>
